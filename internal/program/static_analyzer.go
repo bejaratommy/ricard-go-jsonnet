@@ -61,6 +61,15 @@ func analyzeVisit(a ast.Node, inObject bool, vars ast.IdentifierSet) error {
 		for _, arg := range a.Arguments.Named {
 			visitNext(arg.Arg, inObject, vars, s)
 		}
+		// Object comprehensions become $objectFlatMerge calls during desugaring.
+		if target, ok := a.Target.(*ast.Index); ok {
+			std, isStd := target.Target.(*ast.Var)
+			if name, ok := target.Index.(*ast.LiteralString); ok && isStd && std.Id == "$std" && name.Value == "$objectFlatMerge" {
+				if err, ok := s.err.(errors.StaticError); ok {
+					s.err = err.WithContext("checking object comprehension (object locals are only available in field values)")
+				}
+			}
+		}
 	case *ast.Array:
 		for _, elem := range a.Elements {
 			visitNext(elem.Expr, inObject, vars, s)
@@ -137,7 +146,13 @@ func analyzeVisit(a ast.Node, inObject bool, vars ast.IdentifierSet) error {
 
 		// Field names are calculated *outside* of the object
 		for _, field := range a.Fields {
+			if s.err != nil {
+				break
+			}
 			visitNext(field.Name, inObject, vars, s)
+			if err, ok := s.err.(errors.StaticError); ok {
+				s.err = err.WithContext("checking object field name (object locals are not available in field names)")
+			}
 		}
 
 	case *ast.Self:
